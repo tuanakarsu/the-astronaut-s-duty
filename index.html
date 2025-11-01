@@ -1,0 +1,850 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Space Runner - Uzay Koşucusu</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Arial', sans-serif;
+            overflow: hidden;
+            background: #000;
+            touch-action: none;
+        }
+
+        #gameCanvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+        }
+
+        #ui {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 100;
+        }
+
+        #score {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #fff;
+            font-size: 24px;
+            font-weight: bold;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.8);
+            pointer-events: none;
+        }
+
+        #samples {
+            position: absolute;
+            top: 60px;
+            left: 20px;
+            color: #4fc3f7;
+            font-size: 18px;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.8);
+            pointer-events: none;
+        }
+
+        #menu {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+            background: rgba(0, 0, 0, 0.85);
+            padding: 40px;
+            border-radius: 20px;
+            border: 2px solid #4fc3f7;
+            pointer-events: all;
+            max-width: 90%;
+        }
+
+        #menu h1 {
+            color: #4fc3f7;
+            font-size: 48px;
+            margin-bottom: 20px;
+            text-shadow: 0 0 20px #4fc3f7;
+        }
+
+        #menu p {
+            color: #fff;
+            margin-bottom: 30px;
+            font-size: 16px;
+            line-height: 1.6;
+        }
+
+        .btn {
+            background: linear-gradient(45deg, #4fc3f7, #2196f3);
+            color: #fff;
+            border: none;
+            padding: 15px 40px;
+            font-size: 20px;
+            border-radius: 10px;
+            cursor: pointer;
+            transition: all 0.3s;
+            font-weight: bold;
+            text-transform: uppercase;
+            box-shadow: 0 4px 15px rgba(79, 195, 247, 0.4);
+        }
+
+        .btn:hover {
+            transform: scale(1.05);
+            box-shadow: 0 6px 20px rgba(79, 195, 247, 0.6);
+        }
+
+        .btn:active {
+            transform: scale(0.98);
+        }
+
+        #gameOver {
+            display: none;
+        }
+
+        #highScores {
+            margin-top: 20px;
+            padding-top: 20px;
+            border-top: 1px solid #4fc3f7;
+        }
+
+        #highScores h3 {
+            color: #4fc3f7;
+            margin-bottom: 10px;
+        }
+
+        #highScores ol {
+            color: #fff;
+            text-align: left;
+            display: inline-block;
+            font-size: 14px;
+        }
+
+        #highScores li {
+            margin: 5px 0;
+        }
+
+        .controls {
+            margin-top: 20px;
+            font-size: 14px;
+            color: #aaa;
+        }
+
+        @media (max-width: 768px) {
+            #menu h1 {
+                font-size: 36px;
+            }
+            #menu {
+                padding: 30px 20px;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div id="gameCanvas"></div>
+    <div id="ui">
+        <div id="score">Skor: 0</div>
+        <div id="samples">💎 Numuneler: 0</div>
+        
+        <div id="menu">
+            <div id="startMenu">
+                <h1>🚀 SPACE RUNNER</h1>
+                <p>Uzayda numuneler toplayın!<br>Engellerden kaçının!</p>
+                <button class="btn" onclick="startGame()">BAŞLA</button>
+                <div class="controls">
+                    <strong>Kontroller:</strong><br>
+                    🖥️ A/D veya ←/→: Hareket | Space: Zıpla | Shift: Eğil<br>
+                    📱 Kaydırarak oyna
+                </div>
+            </div>
+            
+            <div id="gameOver">
+                <h1>🎮 OYUN BİTTİ</h1>
+                <p id="finalScore"></p>
+                <button class="btn" onclick="restartGame()">TEKRAR OYNA</button>
+                <div id="highScores"></div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script>
+        let scene, camera, renderer;
+        let astronaut, ground, obstacles = [], samples = [];
+        let score = 0, samplesCollected = 0;
+        let gameRunning = false;
+        let currentLane = 1; // 0: sol, 1: orta, 2: sağ
+        let isJumping = false, isDucking = false;
+        let velocity = { y: 0 };
+        let gameSpeed = 0.1;
+        let spawnTimer = 0;
+        let stars = [];
+        let planets = [];
+        
+        const LANE_WIDTH = 3;
+        const GRAVITY = 0.015;
+        const JUMP_FORCE = 0.35;
+        const GROUND_Y = -1;
+        
+        // Audio Context
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        
+        function playSound(frequency, duration, type = 'sine') {
+            const oscillator = audioCtx.createOscillator();
+            const gainNode = audioCtx.createGain();
+            
+            oscillator.connect(gainNode);
+            gainNode.connect(audioCtx.destination);
+            
+            oscillator.frequency.value = frequency;
+            oscillator.type = type;
+            
+            gainNode.gain.setValueAtTime(0.3, audioCtx.currentTime);
+            gainNode.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + duration);
+            
+            oscillator.start(audioCtx.currentTime);
+            oscillator.stop(audioCtx.currentTime + duration);
+        }
+        
+        function init() {
+            scene = new THREE.Scene();
+            scene.fog = new THREE.Fog(0x000033, 10, 50);
+            
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.set(0, 3, 8);
+            camera.lookAt(0, 1, 0);
+            
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setClearColor(0x000033);
+            document.getElementById('gameCanvas').appendChild(renderer.domElement);
+            
+            // Işıklar
+            const ambientLight = new THREE.AmbientLight(0x404040, 2);
+            scene.add(ambientLight);
+            
+            const directionalLight = new THREE.DirectionalLight(0xffffff, 1);
+            directionalLight.position.set(5, 10, 5);
+            scene.add(directionalLight);
+            
+            const pointLight = new THREE.PointLight(0x4fc3f7, 2, 50);
+            pointLight.position.set(0, 5, -10);
+            scene.add(pointLight);
+            
+            // Yıldızlar
+            createStars();
+            
+            // Gezegenler
+            createPlanets();
+            
+            // Zemin
+            createGround();
+            
+            // Astronot
+            createAstronaut();
+            
+            // Kontroller
+            setupControls();
+            
+            window.addEventListener('resize', onWindowResize);
+            
+            animate();
+        }
+        
+        function createStars() {
+            const starGeometry = new THREE.BufferGeometry();
+            const starVertices = [];
+            
+            for (let i = 0; i < 1000; i++) {
+                const x = (Math.random() - 0.5) * 200;
+                const y = (Math.random() - 0.5) * 200;
+                const z = (Math.random() - 0.5) * 200;
+                starVertices.push(x, y, z);
+            }
+            
+            starGeometry.setAttribute('position', new THREE.Float32BufferAttribute(starVertices, 3));
+            const starMaterial = new THREE.PointsMaterial({ color: 0xffffff, size: 0.5 });
+            const starField = new THREE.Points(starGeometry, starMaterial);
+            scene.add(starField);
+            stars.push(starField);
+        }
+        
+        function createPlanets() {
+            const planetGeometry = new THREE.SphereGeometry(5, 32, 32);
+            const planetMaterial = new THREE.MeshStandardMaterial({ 
+                color: 0x8e44ad,
+                emissive: 0x4a148c,
+                emissiveIntensity: 0.2
+            });
+            const planet = new THREE.Mesh(planetGeometry, planetMaterial);
+            planet.position.set(-30, 10, -80);
+            scene.add(planet);
+            planets.push(planet);
+            
+            const planet2Geometry = new THREE.SphereGeometry(3, 32, 32);
+            const planet2Material = new THREE.MeshStandardMaterial({ 
+                color: 0xe74c3c,
+                emissive: 0xc0392b,
+                emissiveIntensity: 0.2
+            });
+            const planet2 = new THREE.Mesh(planet2Geometry, planet2Material);
+            planet2.position.set(40, -5, -100);
+            scene.add(planet2);
+            planets.push(planet2);
+        }
+        
+        function createGround() {
+            const groundGeometry = new THREE.PlaneGeometry(15, 200);
+            const groundMaterial = new THREE.MeshStandardMaterial({ 
+                color: 0x1a1a2e,
+                emissive: 0x0f0f1e,
+                roughness: 0.8
+            });
+            ground = new THREE.Mesh(groundGeometry, groundMaterial);
+            ground.rotation.x = -Math.PI / 2;
+            ground.position.y = GROUND_Y;
+            scene.add(ground);
+            
+            // Lane çizgileri
+            for (let i = -1; i <= 1; i++) {
+                const lineGeometry = new THREE.BoxGeometry(0.1, 0.1, 200);
+                const lineMaterial = new THREE.MeshBasicMaterial({ color: 0x4fc3f7, transparent: true, opacity: 0.3 });
+                const line = new THREE.Mesh(lineGeometry, lineMaterial);
+                line.position.set(i * LANE_WIDTH + LANE_WIDTH / 2, GROUND_Y + 0.1, 0);
+                scene.add(line);
+            }
+        }
+        
+        function createAstronaut() {
+            const astronautGroup = new THREE.Group();
+            
+            // Gövde (uzay kıyafeti)
+            const bodyGeometry = new THREE.CylinderGeometry(0.45, 0.5, 1.2, 16);
+            const bodyMaterial = new THREE.MeshStandardMaterial({ 
+                color: 0xe8e8e8, 
+                metalness: 0.4,
+                roughness: 0.6
+            });
+            const body = new THREE.Mesh(bodyGeometry, bodyMaterial);
+            body.position.y = 1;
+            astronautGroup.add(body);
+            
+            // Göğüs paneli
+            const chestGeometry = new THREE.BoxGeometry(0.5, 0.6, 0.15);
+            const chestMaterial = new THREE.MeshStandardMaterial({ 
+                color: 0x2c3e50,
+                metalness: 0.7
+            });
+            const chest = new THREE.Mesh(chestGeometry, chestMaterial);
+            chest.position.set(0, 1.1, 0.35);
+            astronautGroup.add(chest);
+            
+            // Kask (cam)
+            const headGeometry = new THREE.SphereGeometry(0.45, 24, 24);
+            const headMaterial = new THREE.MeshStandardMaterial({ 
+                color: 0x88ccff,
+                transparent: true,
+                opacity: 0.4,
+                metalness: 0.9,
+                roughness: 0.1,
+                emissive: 0x4fc3f7,
+                emissiveIntensity: 0.2
+            });
+            const head = new THREE.Mesh(headGeometry, headMaterial);
+            head.position.y = 1.9;
+            astronautGroup.add(head);
+            
+            // Kask çerçevesi
+            const helmetRingGeometry = new THREE.TorusGeometry(0.45, 0.08, 8, 20);
+            const helmetRingMaterial = new THREE.MeshStandardMaterial({ 
+                color: 0xcccccc,
+                metalness: 0.8
+            });
+            const helmetRing = new THREE.Mesh(helmetRingGeometry, helmetRingMaterial);
+            helmetRing.rotation.x = Math.PI / 2;
+            helmetRing.position.y = 1.6;
+            astronautGroup.add(helmetRing);
+            
+            // Sırt çantası (PLSS - Portable Life Support System)
+            const backpackGeometry = new THREE.BoxGeometry(0.7, 0.9, 0.4);
+            const backpackMaterial = new THREE.MeshStandardMaterial({ 
+                color: 0xf39c12,
+                metalness: 0.5,
+                roughness: 0.5
+            });
+            const backpack = new THREE.Mesh(backpackGeometry, backpackMaterial);
+            backpack.position.set(0, 1.1, -0.5);
+            astronautGroup.add(backpack);
+            
+            // Oksijen tankları
+            const tankGeometry = new THREE.CylinderGeometry(0.12, 0.12, 0.7, 12);
+            const tankMaterial = new THREE.MeshStandardMaterial({ 
+                color: 0xe74c3c,
+                metalness: 0.7
+            });
+            const leftTank = new THREE.Mesh(tankGeometry, tankMaterial);
+            leftTank.position.set(-0.2, 1.1, -0.65);
+            leftTank.rotation.x = Math.PI / 2;
+            astronautGroup.add(leftTank);
+            
+            const rightTank = new THREE.Mesh(tankGeometry, tankMaterial);
+            rightTank.position.set(0.2, 1.1, -0.65);
+            rightTank.rotation.x = Math.PI / 2;
+            astronautGroup.add(rightTank);
+            
+            // Kollar
+            const armGeometry = new THREE.CylinderGeometry(0.15, 0.15, 0.8, 12);
+            const armMaterial = new THREE.MeshStandardMaterial({ 
+                color: 0xe8e8e8,
+                metalness: 0.4
+            });
+            const leftArm = new THREE.Mesh(armGeometry, armMaterial);
+            leftArm.position.set(-0.6, 0.9, 0);
+            leftArm.rotation.z = Math.PI / 6;
+            astronautGroup.add(leftArm);
+            
+            const rightArm = new THREE.Mesh(armGeometry, armMaterial);
+            rightArm.position.set(0.6, 0.9, 0);
+            rightArm.rotation.z = -Math.PI / 6;
+            astronautGroup.add(rightArm);
+            
+            // Eller (eldiven)
+            const handGeometry = new THREE.SphereGeometry(0.18, 12, 12);
+            const handMaterial = new THREE.MeshStandardMaterial({ 
+                color: 0xffffff,
+                metalness: 0.3
+            });
+            const leftHand = new THREE.Mesh(handGeometry, handMaterial);
+            leftHand.position.set(-0.75, 0.5, 0);
+            astronautGroup.add(leftHand);
+            
+            const rightHand = new THREE.Mesh(handGeometry, handMaterial);
+            rightHand.position.set(0.75, 0.5, 0);
+            astronautGroup.add(rightHand);
+            
+            // Bacaklar
+            const legGeometry = new THREE.CylinderGeometry(0.18, 0.2, 0.9, 12);
+            const legMaterial = new THREE.MeshStandardMaterial({ 
+                color: 0xe8e8e8,
+                metalness: 0.4
+            });
+            const leftLeg = new THREE.Mesh(legGeometry, legMaterial);
+            leftLeg.position.set(-0.22, 0.05, 0);
+            astronautGroup.add(leftLeg);
+            
+            const rightLeg = new THREE.Mesh(legGeometry, legMaterial);
+            rightLeg.position.set(0.22, 0.05, 0);
+            astronautGroup.add(rightLeg);
+            
+            // Botlar
+            const bootGeometry = new THREE.BoxGeometry(0.3, 0.2, 0.45);
+            const bootMaterial = new THREE.MeshStandardMaterial({ 
+                color: 0x34495e,
+                metalness: 0.5
+            });
+            const leftBoot = new THREE.Mesh(bootGeometry, bootMaterial);
+            leftBoot.position.set(-0.22, -0.4, 0.05);
+            astronautGroup.add(leftBoot);
+            
+            const rightBoot = new THREE.Mesh(bootGeometry, bootMaterial);
+            rightBoot.position.set(0.22, -0.4, 0.05);
+            astronautGroup.add(rightBoot);
+            
+            astronaut = astronautGroup;
+            astronaut.position.set(0, GROUND_Y, 0);
+            scene.add(astronaut);
+        }
+        
+        function createObstacle(type) {
+            let obstacle;
+            const lane = Math.floor(Math.random() * 3);
+            const xPos = (lane - 1) * LANE_WIDTH;
+            
+            if (type === 'meteor') {
+                const geometry = new THREE.DodecahedronGeometry(0.8);
+                const material = new THREE.MeshStandardMaterial({ 
+                    color: 0xff6b6b,
+                    emissive: 0xff0000,
+                    emissiveIntensity: 0.2,
+                    roughness: 0.7
+                });
+                obstacle = new THREE.Mesh(geometry, material);
+                obstacle.position.set(xPos, GROUND_Y + 1, -30);
+                obstacle.userData.type = 'meteor';
+            } else if (type === 'alien') {
+                const group = new THREE.Group();
+                const bodyGeometry = new THREE.SphereGeometry(0.6, 16, 16);
+                const bodyMaterial = new THREE.MeshStandardMaterial({ 
+                    color: 0x2ecc71,
+                    emissive: 0x27ae60,
+                    emissiveIntensity: 0.3
+                });
+                const body = new THREE.Mesh(bodyGeometry, bodyMaterial);
+                group.add(body);
+                
+                // Gözler
+                const eyeGeometry = new THREE.SphereGeometry(0.15, 8, 8);
+                const eyeMaterial = new THREE.MeshBasicMaterial({ color: 0x000000 });
+                const leftEye = new THREE.Mesh(eyeGeometry, eyeMaterial);
+                leftEye.position.set(-0.2, 0.2, 0.5);
+                const rightEye = new THREE.Mesh(eyeGeometry, eyeMaterial);
+                rightEye.position.set(0.2, 0.2, 0.5);
+                group.add(leftEye, rightEye);
+                
+                obstacle = group;
+                obstacle.position.set(xPos, GROUND_Y + 0.8, -30);
+                obstacle.userData.type = 'alien';
+            } else if (type === 'blackhole') {
+                const geometry = new THREE.SphereGeometry(1.2, 32, 32);
+                const material = new THREE.MeshBasicMaterial({ 
+                    color: 0x000000,
+                    transparent: true,
+                    opacity: 0.9
+                });
+                obstacle = new THREE.Mesh(geometry, material);
+                
+                // Olay ufku
+                const ringGeometry = new THREE.TorusGeometry(1.5, 0.1, 16, 50);
+                const ringMaterial = new THREE.MeshBasicMaterial({ 
+                    color: 0xff00ff,
+                    emissive: 0xff00ff,
+                    emissiveIntensity: 1
+                });
+                const ring = new THREE.Mesh(ringGeometry, ringMaterial);
+                ring.rotation.x = Math.PI / 2;
+                obstacle.add(ring);
+                
+                obstacle.position.set(xPos, GROUND_Y + 1.5, -30);
+                obstacle.userData.type = 'blackhole';
+            }
+            
+            obstacle.userData.lane = lane;
+            obstacles.push(obstacle);
+            scene.add(obstacle);
+        }
+        
+        function createSample() {
+            const lane = Math.floor(Math.random() * 3);
+            const xPos = (lane - 1) * LANE_WIDTH;
+            
+            const group = new THREE.Group();
+            const geometry = new THREE.OctahedronGeometry(0.4);
+            const material = new THREE.MeshStandardMaterial({ 
+                color: 0xffeb3b,
+                emissive: 0xffc107,
+                emissiveIntensity: 0.5,
+                metalness: 0.8
+            });
+            const sample = new THREE.Mesh(geometry, material);
+            group.add(sample);
+            
+            // Işık halkası
+            const ringGeometry = new THREE.TorusGeometry(0.6, 0.05, 8, 20);
+            const ringMaterial = new THREE.MeshBasicMaterial({ color: 0xffeb3b, transparent: true, opacity: 0.5 });
+            const ring = new THREE.Mesh(ringGeometry, ringMaterial);
+            ring.rotation.x = Math.PI / 2;
+            group.add(ring);
+            
+            group.position.set(xPos, GROUND_Y + 1.5, -30);
+            group.userData.lane = lane;
+            group.userData.type = 'sample';
+            samples.push(group);
+            scene.add(group);
+        }
+        
+        function setupControls() {
+            // Klavye
+            document.addEventListener('keydown', (e) => {
+                if (!gameRunning) return;
+                
+                if ((e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') && currentLane > 0) {
+                    currentLane--;
+                    playSound(400, 0.1);
+                } else if ((e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') && currentLane < 2) {
+                    currentLane++;
+                    playSound(400, 0.1);
+                } else if (e.key === ' ' && !isJumping) {
+                    jump();
+                } else if ((e.key === 'Shift' || e.key === 'ArrowDown') && !isDucking && !isJumping) {
+                    duck();
+                }
+            });
+            
+            // Mobil dokunmatik
+            let touchStartX = 0;
+            let touchStartY = 0;
+            
+            document.addEventListener('touchstart', (e) => {
+                touchStartX = e.touches[0].clientX;
+                touchStartY = e.touches[0].clientY;
+            });
+            
+            document.addEventListener('touchend', (e) => {
+                if (!gameRunning) return;
+                
+                const touchEndX = e.changedTouches[0].clientX;
+                const touchEndY = e.changedTouches[0].clientY;
+                const diffX = touchEndX - touchStartX;
+                const diffY = touchEndY - touchStartY;
+                
+                if (Math.abs(diffX) > Math.abs(diffY)) {
+                    if (diffX > 30 && currentLane < 2) {
+                        currentLane++;
+                        playSound(400, 0.1);
+                    } else if (diffX < -30 && currentLane > 0) {
+                        currentLane--;
+                        playSound(400, 0.1);
+                    }
+                } else {
+                    if (diffY < -30 && !isJumping) {
+                        jump();
+                    } else if (diffY > 30 && !isDucking && !isJumping) {
+                        duck();
+                    }
+                }
+            });
+        }
+        
+        function jump() {
+            isJumping = true;
+            velocity.y = JUMP_FORCE;
+            playSound(600, 0.2, 'triangle');
+        }
+        
+        function duck() {
+            isDucking = true;
+            astronaut.scale.y = 0.5;
+            playSound(300, 0.15, 'square');
+            setTimeout(() => {
+                isDucking = false;
+                astronaut.scale.y = 1;
+            }, 500);
+        }
+        
+        function startGame() {
+            document.getElementById('startMenu').style.display = 'none';
+            document.getElementById('menu').style.display = 'none';
+            gameRunning = true;
+            score = 0;
+            samplesCollected = 0;
+            gameSpeed = 0.08;
+            currentLane = 1;
+            isJumping = false;
+            isDucking = false;
+            velocity.y = 0;
+            spawnTimer = 0;
+            
+            // Temizlik
+            obstacles.forEach(obj => scene.remove(obj));
+            samples.forEach(obj => scene.remove(obj));
+            obstacles = [];
+            samples = [];
+            
+            astronaut.position.set(0, GROUND_Y, 0);
+            updateUI();
+        }
+        
+        function gameOver() {
+            gameRunning = false;
+            playSound(200, 0.5, 'sawtooth');
+            
+            document.getElementById('finalScore').innerHTML = `
+                <strong>Skorunuz: ${score}</strong><br>
+                Toplanan Numuneler: ${samplesCollected}
+            `;
+            
+            saveScore(score);
+            displayHighScores();
+            
+            document.getElementById('gameOver').style.display = 'block';
+            document.getElementById('menu').style.display = 'block';
+        }
+        
+        function restartGame() {
+            document.getElementById('gameOver').style.display = 'none';
+            startGame();
+        }
+        
+        async function saveScore(newScore) {
+            try {
+                const result = await window.storage.get('highscores');
+                let scores = result ? JSON.parse(result.value) : [];
+                
+                scores.push({ score: newScore, date: new Date().toLocaleDateString('tr-TR') });
+                scores.sort((a, b) => b.score - a.score);
+                scores = scores.slice(0, 5);
+                
+                await window.storage.set('highscores', JSON.stringify(scores));
+            } catch (error) {
+                console.log('Skor kaydedilemedi:', error);
+            }
+        }
+        
+        async function displayHighScores() {
+            try {
+                const result = await window.storage.get('highscores');
+                const scores = result ? JSON.parse(result.value) : [];
+                
+                if (scores.length > 0) {
+                    let html = '<h3>🏆 EN YÜKSEK SKORLAR</h3><ol>';
+                    scores.forEach(s => {
+                        html += `<li>${s.score} puan - ${s.date}</li>`;
+                    });
+                    html += '</ol>';
+                    document.getElementById('highScores').innerHTML = html;
+                } else {
+                    document.getElementById('highScores').innerHTML = '<p style="color: #aaa;">Henüz skor yok</p>';
+                }
+            } catch (error) {
+                document.getElementById('highScores').innerHTML = '';
+            }
+        }
+        
+        function updateUI() {
+            document.getElementById('score').textContent = `Skor: ${score}`;
+            document.getElementById('samples').textContent = `💎 Numuneler: ${samplesCollected}`;
+        }
+        
+        function checkCollision(obj1, obj2) {
+            const distance = obj1.position.distanceTo(obj2.position);
+            return distance < 1.2;
+        }
+        
+        function update() {
+            if (!gameRunning) return;
+            
+            // Skor artışı
+            score += Math.floor(gameSpeed * 10);
+            
+            // Hız artışı (daha yavaş)
+            gameSpeed += 0.00003;
+            
+            // Astronot hareketi
+            const targetX = (currentLane - 1) * LANE_WIDTH;
+            astronaut.position.x += (targetX - astronaut.position.x) * 0.2;
+            
+            // Zıplama fiziği
+            if (isJumping) {
+                velocity.y -= GRAVITY;
+                astronaut.position.y += velocity.y;
+                
+                if (astronaut.position.y <= GROUND_Y) {
+                    astronaut.position.y = GROUND_Y;
+                    isJumping = false;
+                    velocity.y = 0;
+                }
+            }
+            
+            // Engel spawn (daha seyrek)
+            spawnTimer += gameSpeed;
+            if (spawnTimer > 2.5) {
+                spawnTimer = 0;
+                const rand = Math.random();
+                if (rand < 0.35) {
+                    createObstacle('meteor');
+                } else if (rand < 0.6) {
+                    createObstacle('alien');
+                } else if (rand < 0.75) {
+                    createObstacle('blackhole');
+                }
+                
+                if (Math.random() < 0.7) {
+                    createSample();
+                }
+            }
+            
+            // Engel hareketi ve çarpışma
+            for (let i = obstacles.length - 1; i >= 0; i--) {
+                const obstacle = obstacles[i];
+                obstacle.position.z += gameSpeed;
+                
+                if (obstacle.userData.type === 'meteor') {
+                    obstacle.rotation.x += 0.05;
+                    obstacle.rotation.y += 0.05;
+                } else if (obstacle.userData.type === 'alien') {
+                    obstacle.rotation.y += 0.03;
+                    obstacle.position.y = GROUND_Y + 0.8 + Math.sin(Date.now() * 0.003) * 0.2;
+                } else if (obstacle.userData.type === 'blackhole') {
+                    obstacle.rotation.z += 0.02;
+                    obstacle.children[0].rotation.z -= 0.05;
+                }
+                
+                if (checkCollision(astronaut, obstacle)) {
+                    gameOver();
+                    return;
+                }
+                
+                if (obstacle.position.z > 10) {
+                    scene.remove(obstacle);
+                    obstacles.splice(i, 1);
+                }
+            }
+            
+            // Numune hareketi ve toplama
+            for (let i = samples.length - 1; i >= 0; i--) {
+                const sample = samples[i];
+                sample.position.z += gameSpeed;
+                sample.rotation.y += 0.05;
+                sample.children[1].rotation.z += 0.03;
+                
+                if (checkCollision(astronaut, sample)) {
+                    // Toplama animasyonu
+                    const collectAnim = () => {
+                        sample.scale.x *= 0.85;
+                        sample.scale.y *= 0.85;
+                        sample.scale.z *= 0.85;
+                        sample.position.y += 0.15;
+                        
+                        if (sample.scale.x > 0.1) {
+                            requestAnimationFrame(collectAnim);
+                        } else {
+                            scene.remove(sample);
+                        }
+                    };
+                    collectAnim();
+                    
+                    samples.splice(i, 1);
+                    samplesCollected++;
+                    score += 50;
+                    playSound(800, 0.15, 'sine');
+                }
+                
+                if (sample.position.z > 10) {
+                    scene.remove(sample);
+                    samples.splice(i, 1);
+                }
+            }
+            
+            // Gezegen rotasyonu
+            planets.forEach(planet => {
+                planet.rotation.y += 0.001;
+            });
+            
+            updateUI();
+        }
+        
+        function animate() {
+            requestAnimationFrame(animate);
+            update();
+            renderer.render(scene, camera);
+        }
+        
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+        
+        init();
+        displayHighScores();
+    </script>
+</body>
+</html>
